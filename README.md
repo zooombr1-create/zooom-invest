@@ -7,7 +7,7 @@ planilha do Google Sheets criada na sua conta, sem depender do Claude.
 ## O que ele faz
 
 - **Carteira**: ações, FIIs, ETFs, renda fixa e cripto, com preço médio (incluindo taxas), ganho em R$ e %, e alocação.
-- **Preço justo de Graham**: coluna com preço justo, margem de segurança e selo (desconto, próximo, acima).
+- **Avaliação**: preço justo de Graham, margem de segurança e selo para ações; P/VP e dividend yield para FIIs.
 - **Proventos**: você registra o provento previsto, o app calcula quanto você tem a receber pela quantidade que tinha na data com, e você confirma quando cair.
 - **Cripto** em carteira separada, com o limite de R$ 35 mil de vendas por mês.
 - **Imposto de Renda**: apuração mensal de ganho de capital, compensação de prejuízo, DARFs com vencimento, Bens e Direitos, rendimentos isentos e JCP, com **PDF** e impressão.
@@ -63,7 +63,7 @@ Observações:
 - **Cripto**: CoinGecko, sem chave. O id da moeda (ex.: `bitcoin`) fica no cadastro do ativo.
 - **Renda fixa**: você informa o valor atual do título.
 - Se a busca falhar, o app usa o **preço manual** do ativo e, na falta dele, o preço médio (e avisa na tela).
-- **LPA e VPA**: preencha direto nas colunas da Carteira (ações e FIIs). O preço justo aparece assim que os dois estiverem preenchidos; a margem de segurança aparece quando houver cotação.
+- **LPA e VPA**: preencha direto nas colunas da Carteira. Para **ações**, o preço justo de Graham aparece com LPA e VPA preenchidos, e a margem quando houver cotação. Para **FIIs**, informe no lugar do LPA o rendimento dos últimos 12 meses por cota e o VPA (valor patrimonial por cota): a Carteira mostra P/VP e dividend yield (P/VP até 0,95 indica desconto, até 1,05 está próximo, acima é ágio).
 - Dividendos e fundamentos (LPA/VPA) automáticos na brapi dependem de plano pago. Sem eles, você informa o provento previsto e o LPA/VPA manualmente. Com um plano que libere, o botão "Buscar na brapi" preenche os proventos previstos.
 
 ## 5. Como lançar

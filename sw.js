@@ -1,5 +1,5 @@
 /* Cache do próprio app para abrir offline. Chamadas a outros domínios (Google, cotações) não passam por aqui. */
-var V = 'inv-v2';
+var V = 'inv-v3';
 var FILES = ['./', 'index.html', 'engine.js', 'storage.js', 'quotes.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'lib/jspdf.umd.min.js', 'lib/jspdf.plugin.autotable.min.js'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(V).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) {

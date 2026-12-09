@@ -128,8 +128,9 @@
         h.preco = pr || p.pm; h.sem = !pr; h.valor = p.qtd * h.preco;
       }
       h.ganho = h.valor - h.custo; h.gp = h.custo > 0 ? h.ganho / h.custo * 100 : 0;
-      h.gr = null;
-      if (p.classe === 'Ações' || p.classe === 'FIIs') {
+      h.gr = null; h.fii = null;
+      if (p.classe === 'FIIs' && !h.sem) h.fii = E.fiiStatus(h.preco, +a.lpa, +a.vpa);
+      if (p.classe === 'Ações') {
         var gj = E.graham(+a.lpa, +a.vpa);
         if (gj != null) h.gr = h.sem ? { justo: gj, margem: null, status: 'Sem cotação', cor: '' } : E.grahamStatus(h.preco, +a.lpa, +a.vpa);
       }
@@ -222,7 +223,7 @@
       '<h2 style="margin:16px 0 0;font-size:15px">Total investido (custo)</h2><div style="margin-top:6px">' + area(ser, ms.map(mesLabel)) + '</div></div>' +
       '<div class="card"><h2>Alocação</h2><div class="donutwrap">' + donut(cls, tot) + '<div class="legend">' + cls.map(function (c, i) { return '<div><span class="dot" style="background:var(--c' + (i + 1) + ')"></span><span>' + c.n + '</span><span class="num">' + num(c.v / tot * 100, 1) + '%</span></div>'; }).join('') + '</div></div></div></div>';
     h += '<div class="grid g3"><div class="card"><div class="lbl">Proventos em ' + MESES[new Date().getMonth()].toLowerCase() + '</div><div class="mid num">' + brl(ptot) + '</div><div class="note">Líquido recebido no mês</div></div>' +
-      '<div class="card"><div class="lbl">Ativos com desconto (Graham)</div><div class="mid num">' + (nAll ? nDesc + ' de ' + nAll : '—') + '</div><div class="note">' + (nAll ? 'Margem de segurança de 10% ou mais' : 'Informe LPA e VPA nos ativos') + '</div></div>' +
+      '<div class="card"><div class="lbl">Ativos com desconto (Graham)</div><div class="mid num">' + (nAll ? nDesc + ' de ' + nAll : '—') + '</div><div class="note">' + (nAll ? 'Ações com margem de segurança de 10% ou mais' : 'Informe LPA e VPA nas ações') + '</div></div>' +
       '<div class="card"><div class="lbl">DARF em ' + anoN + '</div><div class="mid num">' + brl(impAno) + '</div><div class="note">Ver detalhes na aba Imposto</div></div></div>';
     h += metasCard(tot);
     var opp = hs.filter(function (x) { return x.gr && x.gr.cor === 'good'; }).sort(function (a, b) { return b.gr.margem - a.gr.margem; }).slice(0, 3);
@@ -263,11 +264,22 @@
     return 'Cotações de ' + new Date(Math.max.apply(null, ts)).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' (podem ter atraso).';
   }
 
-  function grahamCells(st, gi) {
+  /* Células de avaliação: Graham para ações, P/VP e DY para FIIs */
+  function valCells(h) {
+    var lbl = function (t) { return '<span class="lbl">' + t + '</span>'; };
+    if (h.classe === 'FIIs') {
+      var a = h.ativo || {};
+      if (!(+a.vpa > 0)) return { j: lbl('informe o VPA'), m: lbl('—'), p: lbl('—') };
+      if (h.sem) return { j: lbl('P/VP: sem cotação'), m: lbl('—'), p: '<span class="pill">Sem cotação</span>' };
+      var f = h.fii;
+      return { j: 'P/VP ' + num(f.pvp), m: f.dy != null ? 'DY ' + num(f.dy, 1) + '%' : lbl('DY: informe o rendimento'), p: '<span class="pill ' + f.cor + '">' + f.status + '</span>' };
+    }
+    if (h.classe !== 'Ações') return { j: lbl('n/d'), m: lbl('—'), p: lbl('—') };
+    var st = h.gr;
     return {
-      j: st ? bp(st.justo) : '<span class="lbl">' + (gi ? 'informe LPA e VPA' : 'n/d') + '</span>',
-      m: st && st.margem != null ? '<span class="' + (st.margem >= 0 ? 'pos' : 'neg') + '">' + pc(st.margem) + '</span>' : '<span class="lbl">—</span>',
-      p: st ? '<span class="pill ' + st.cor + '">' + st.status + '</span>' : '<span class="lbl">—</span>'
+      j: st ? bp(st.justo) : lbl('informe LPA e VPA'),
+      m: st && st.margem != null ? '<span class="' + (st.margem >= 0 ? 'pos' : 'neg') + '">' + pc(st.margem) + '</span>' : lbl('—'),
+      p: st ? '<span class="pill ' + st.cor + '">' + st.status + '</span>' : lbl('—')
     };
   }
   function vCart() {
@@ -277,24 +289,24 @@
     var chips = ['Todos', 'Ações', 'FIIs', 'ETFs', 'Renda fixa'].map(function (c) { return '<button class="chip ' + (S.filter === c ? 'on' : '') + '" data-a="filter" data-v="' + c + '">' + c + '</button>'; }).join('');
     var tv = sum(list, function (x) { return x.valor; }), tc = sum(list, function (x) { return x.custo; });
     var rows = list.map(function (a) {
-      var fx = a.classe === 'Renda fixa', st = a.gr, gi = a.classe === 'Ações' || a.classe === 'FIIs', gc = grahamCells(st, gi);
+      var fx = a.classe === 'Renda fixa', gi = a.classe === 'Ações' || a.classe === 'FIIs', gc = valCells(a);
       return '<tr><td><button class="lnk" style="color:var(--text);text-align:left;padding:0" data-a="aedit" data-v="' + esc(a.ticker) + '"><div class="t" style="font-weight:600">' + esc(a.ticker) + '</div><div class="n">' + esc(a.nome === a.ticker ? a.classe : a.nome) + '</div></button></td>' +
         '<td>' + (fx ? '—' : num(a.qtd, a.qtd % 1 ? 4 : 0)) + '</td><td>' + (fx ? '—' : bp(a.pm)) + '</td><td>' + (fx ? '—' : bp(a.preco) + (a.sem ? '<div class="n">sem cotação</div>' : '')) + '</td><td>' + brl(a.valor) + (fx && a.sem ? '<div class="n">a custo</div>' : '') + '</td>' +
         '<td class="' + sg(a.ganho) + '">' + sbrl(a.ganho) + '<div class="n">' + pc(a.gp) + '</div></td>' +
-        (gi ? '<td><input class="inl-s" data-f="lpa" data-t="' + esc(a.ticker) + '" type="number" step="any" inputmode="decimal" aria-label="LPA de ' + esc(a.ticker) + '" value="' + (a.ativo.lpa || '') + '"></td><td><input class="inl-s" data-f="vpa" data-t="' + esc(a.ticker) + '" type="number" step="any" inputmode="decimal" aria-label="VPA de ' + esc(a.ticker) + '" value="' + (a.ativo.vpa || '') + '"></td>' : '<td><span class="lbl">—</span></td><td><span class="lbl">—</span></td>') +
+        (gi ? '<td><input class="inl-s" data-f="lpa" data-t="' + esc(a.ticker) + '" type="number" step="any" inputmode="decimal" aria-label="' + (a.classe === 'FIIs' ? 'Rendimento dos últimos 12 meses por cota de ' : 'LPA de ') + esc(a.ticker) + '" value="' + (a.ativo.lpa || '') + '"></td><td><input class="inl-s" data-f="vpa" data-t="' + esc(a.ticker) + '" type="number" step="any" inputmode="decimal" aria-label="VPA de ' + esc(a.ticker) + '" value="' + (a.ativo.vpa || '') + '"></td>' : '<td><span class="lbl">—</span></td><td><span class="lbl">—</span></td>') +
         '<td>' + gc.j + '</td><td>' + gc.m + '</td><td>' + gc.p + '</td></tr>';
     }).join('');
     var gr = S.gr, gs = E.grahamStatus(gr.p, gr.lpa, gr.vpa);
     return '<div class="chips">' + chips + '</div>' +
       '<div class="card"><div class="head"><h2 style="margin:0">' + (S.filter === 'Todos' ? 'Todos os ativos' : S.filter) + '</h2><span class="num"><b>' + brl(tv) + '</b> <span class="' + sg(tv - tc) + '">' + pc(tc > 0 ? (tv - tc) / tc * 100 : 0) + '</span></span></div>' +
-      '<div class="tw" style="margin-top:8px"><table><thead><tr><th>Ativo</th><th>Qtd</th><th>Preço médio</th><th>Cotação</th><th>Valor</th><th>Ganho</th><th>LPA</th><th>VPA</th><th>Preço justo</th><th>Margem</th><th>Graham</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<div class="head" style="margin-top:14px"><span class="note">' + cotStatus() + ' Preencha LPA e VPA na própria linha (ações e FIIs). Toque no nome do ativo para editar o preço manual e o CNPJ.</span><button class="btn sm sec" data-a="quotes"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Buscando…' : 'Atualizar cotações') + '</button></div>' +
+      '<div class="tw" style="margin-top:8px"><table><thead><tr><th>Ativo</th><th>Qtd</th><th>Preço médio</th><th>Cotação</th><th>Valor</th><th>Ganho</th><th>LPA ou rend. 12m</th><th>VPA</th><th>Preço justo ou P/VP</th><th>Margem ou DY</th><th>Avaliação</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="head" style="margin-top:14px"><span class="note">' + cotStatus() + ' Preencha LPA e VPA na própria linha. Para FIIs, informe o rendimento dos últimos 12 meses por cota no lugar do LPA. Toque no nome do ativo para editar o preço manual e o CNPJ.</span><button class="btn sm sec" data-a="quotes"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Buscando…' : 'Atualizar cotações') + '</button></div>' +
       (S.msg ? '<p class="note" style="margin:8px 0 0;color:var(--warn)">' + esc(S.msg) + '</p>' : '') + '</div>' +
       '<div class="card"><h2>Calculadora de Graham</h2><div class="formula">Preço justo = √(22,5 × LPA × VPA)</div><div class="form" style="margin-top:14px;grid-template-columns:repeat(3,1fr)">' +
       '<div class="field"><label for="g_lpa">LPA (R$)</label><input id="g_lpa" type="number" step="0.01" inputmode="decimal" value="' + gr.lpa + '"></div>' +
       '<div class="field"><label for="g_vpa">VPA (R$)</label><input id="g_vpa" type="number" step="0.01" inputmode="decimal" value="' + gr.vpa + '"></div>' +
       '<div class="field"><label for="g_p">Cotação (R$)</label><input id="g_p" type="number" step="0.01" inputmode="decimal" value="' + gr.p + '"></div></div><div id="gout" style="margin-top:14px">' + gOut(gs) + '</div>' +
-      '<p class="note" style="margin:12px 0 0">Graham só faz sentido com lucro positivo. Para FIIs, use o rendimento anual por cota no lugar do LPA.</p></div>';
+      '<p class="note" style="margin:12px 0 0">Graham só faz sentido com lucro positivo e foi pensado para ações. Para FIIs, a Carteira mostra P/VP (abaixo de 0,95 indica desconto) e o dividend yield.</p></div>';
   }
   function gOut(gs) {
     if (!gs) return '<div class="lbl">LPA e VPA precisam ser positivos. Resultado: n/d.</div>';
@@ -754,7 +766,7 @@
       var at0 = DB.ativos[ds.t];
       at0[ds.f] = +e.target.value || 0; persist('Ativos');
       var tr = e.target.closest('tr'), h0 = model().hs.filter(function (x) { return x.ticker === ds.t; })[0];
-      if (tr && h0) { var gc0 = grahamCells(h0.gr, true); tr.children[8].innerHTML = gc0.j; tr.children[9].innerHTML = gc0.m; tr.children[10].innerHTML = gc0.p; }
+      if (tr && h0) { var gc0 = valCells(h0); tr.children[8].innerHTML = gc0.j; tr.children[9].innerHTML = gc0.m; tr.children[10].innerHTML = gc0.p; }
       return;
     }
     if (id === 'f_cl' || id === 'f_c') { draft()[id === 'f_cl' ? 'cl' : 'c'] = e.target.value; render(); }

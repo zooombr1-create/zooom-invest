@@ -194,6 +194,15 @@
     return { justo: g, margem: m, status: m >= 10 ? 'Desconto' : (m > -10 ? 'Próximo' : 'Acima'), cor: m >= 10 ? 'good' : (m > -10 ? 'warn' : 'bad') };
   }
 
+  /* FIIs: P/VP e dividend yield (rendimento dos últimos 12 meses por cota / cotação) */
+  function fiiStatus(preco, rend12, vpa) {
+    if (!(vpa > 0) || !(preco > 0)) return null;
+    var pvp = preco / vpa;
+    var dy = rend12 > 0 ? rend12 / preco * 100 : null;
+    var st = pvp <= 0.95 ? ['Desconto', 'good'] : (pvp <= 1.05 ? ['Próximo', 'warn'] : ['Ágio', 'bad']);
+    return { pvp: pvp, dy: dy, status: st[0], cor: st[1] };
+  }
+
   /* Proventos */
   function qtdNaData(ops, ticker, data) {
     var p = computePositions(ops, data).pos[ticker];
@@ -250,7 +259,7 @@
     CLASSES: CLASSES, DEFAULT_RULES: DEFAULT_RULES, CAT_LABEL: CAT_LABEL,
     round: r, sortOps: sortOps, computePositions: computePositions, dayTradeWarnings: dayTradeWarnings,
     apuracao: apuracao, progressivo: progressivo, ultimoDiaUtilProxMes: ultimoDiaUtilProxMes,
-    graham: graham, grahamStatus: grahamStatus, qtdNaData: qtdNaData, calcPrevisto: calcPrevisto,
+    graham: graham, grahamStatus: grahamStatus, fiiStatus: fiiStatus, qtdNaData: qtdNaData, calcPrevisto: calcPrevisto,
     aportesMensais: aportesMensais, addMes: addMes, sequencia: sequencia, projecao: projecao,
     codigoBem: codigoBem
   };

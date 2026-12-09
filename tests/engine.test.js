@@ -137,6 +137,13 @@ t('Graham', () => {
   assert.strictEqual(E.grahamStatus(41.5, 1.5, 7).status, 'Acima');
 });
 
+t('FII: P/VP e dividend yield', () => {
+  const r = E.fiiStatus(9.5, 1.2, 10);
+  near(r.pvp, 0.95); near(r.dy, 1.2 / 9.5 * 100); assert.strictEqual(r.status, 'Desconto');
+  assert.strictEqual(E.fiiStatus(10.2, 0, 10).status, 'Próximo'); assert.strictEqual(E.fiiStatus(11, 1, 10).status, 'Ágio');
+  assert.strictEqual(E.fiiStatus(10, 1, 0), null); assert.strictEqual(E.fiiStatus(10, 1, 0), null);
+});
+
 t('provento previsto usa a quantidade na data com', () => {
   const ops = [op('2026-01-05', 'Compra', 'M', 100, 10, 0, 'FIIs'), op('2026-02-10', 'Compra', 'M', 100, 10, 0, 'FIIs')];
   const p = E.calcPrevisto(ops, { ticker: 'M', tipo: 'Rendimento', data_com: '2026-02-05', valor_unitario: 0.1 });
