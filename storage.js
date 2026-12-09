@@ -107,6 +107,7 @@
               if (r.error) return rej(new Error(r.error_description || r.error));
               Google.token = r.access_token;
               Google.expires = Date.now() + (r.expires_in - 60) * 1000;
+              setSet('inv.tok', { t: Google.token, e: Google.expires });
               setSet('inv.connected', true);
               res();
             },
@@ -120,7 +121,7 @@
     isConnected: function () { return !!Google.token && Date.now() < Google.expires; },
     disconnect: function () {
       if (Google.token && root.google && root.google.accounts) { try { root.google.accounts.oauth2.revoke(Google.token, function () { }); } catch (e) { /* ignora */ } }
-      Google.token = null; setSet('inv.connected', false);
+      Google.token = null; setSet('inv.connected', false); setSet('inv.tok', null);
     },
 
     api: function (url, opts) {
@@ -128,7 +129,7 @@
       if (!Google.isConnected()) { if (Google.onAuthLost) Google.onAuthLost(); return Promise.reject(new Error('Sessão do Google expirada. Reconecte em Ajustes.')); }
       opts.headers = Object.assign({ Authorization: 'Bearer ' + Google.token, 'Content-Type': 'application/json' }, opts.headers || {});
       return fetch(url, opts).then(function (r) {
-        if (r.status === 401) { Google.token = null; if (Google.onAuthLost) Google.onAuthLost(); throw new Error('Sessão do Google expirada. Reconecte em Ajustes.'); }
+        if (r.status === 401) { Google.token = null; setSet('inv.tok', null); if (Google.onAuthLost) Google.onAuthLost(); throw new Error('Sessão do Google expirada. Reconecte em Ajustes.'); }
         return r.json().then(function (j) {
           if (!r.ok) { var m = (j && j.error && j.error.message) || ('Erro ' + r.status); throw new Error(m); }
           return j;
@@ -163,13 +164,14 @@
       });
     },
 
+    /* Grava primeiro e só depois limpa as linhas que sobraram, para uma falha no meio não apagar a aba. */
     saveTab: function (tab, db) {
-      Google.queue = Google.queue.then(function () {
+      Google.queue = Google.queue.catch(function () { }).then(function () {
         return Google.ensureSheet().then(function (id) {
           var base = 'https://sheets.googleapis.com/v4/spreadsheets/' + id + '/values/';
           var values = [TABS[tab]].concat(rowsOf(tab, db));
-          return Google.api(base + encodeURIComponent(tab + '!A:Z') + ':clear', { method: 'POST', body: '{}' }).then(function () {
-            return Google.api(base + encodeURIComponent(tab + '!A1') + '?valueInputOption=RAW', { method: 'PUT', body: JSON.stringify({ values: values }) });
+          return Google.api(base + encodeURIComponent(tab + '!A1') + '?valueInputOption=RAW', { method: 'PUT', body: JSON.stringify({ values: values }) }).then(function () {
+            return Google.api(base + encodeURIComponent(tab + '!A' + (values.length + 1) + ':Z') + ':clear', { method: 'POST', body: '{}' });
           });
         });
       });
@@ -179,5 +181,32 @@
     url: function () { return Google.sheetId ? 'https://docs.google.com/spreadsheets/d/' + Google.sheetId : null; }
   };
 
-  root.Store = { TABS: TABS, emptyDB: emptyDB, uid: uid, Local: Local, Google: Google, getSet: getSet, setSet: setSet, rowsOf: rowsOf };
+  // restaura o token salvo se ainda estiver válido (evita reconectar a cada recarga)
+  (function () { var t = getSet('inv.tok', null); if (t && t.e > Date.now() + 60000) { Google.token = t.t; Google.expires = t.e; } })();
+
+  /* Abas alteradas neste aparelho e ainda não enviadas para a planilha */
+  var Dirty = {
+    get: function () { return getSet('inv.dirty', []); },
+    add: function (tabs) { var d = Dirty.get(); tabs.forEach(function (t) { if (d.indexOf(t) < 0) d.push(t); }); setSet('inv.dirty', d); },
+    clear: function (tabs) { setSet('inv.dirty', Dirty.get().filter(function (t) { return tabs.indexOf(t) < 0; })); }
+  };
+  var KEYS = { Operacoes: 'ops', Proventos: 'provs', Previstos: 'prevs', Ativos: 'ativos', Metas: 'metas' };
+  function clone(x) { return JSON.parse(JSON.stringify(x)); }
+  /* Fica com a planilha, exceto nas abas alteradas aqui e ainda não enviadas */
+  function mergeDirty(local, remote, dirty) {
+    var out = clone(remote);
+    dirty.forEach(function (t) { out[KEYS[t]] = clone(local[KEYS[t]]); });
+    return out;
+  }
+  /* Junta tudo por id (o local vence em conflito). Usado uma vez, quando não há controle de alterações pendentes. */
+  function unionMerge(local, remote) {
+    function un(a, b) { var seen = {}, out = []; a.concat(b).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = 1; out.push(x); } }); return out; }
+    var out = clone(remote);
+    out.ops = un(clone(local.ops), out.ops); out.provs = un(clone(local.provs), out.provs); out.prevs = un(clone(local.prevs), out.prevs);
+    out.ativos = Object.assign({}, out.ativos, clone(local.ativos));
+    out.metas = clone(local.metas);
+    return out;
+  }
+
+  root.Store = { Dirty: Dirty, mergeDirty: mergeDirty, unionMerge: unionMerge, TABS: TABS, emptyDB: emptyDB, uid: uid, Local: Local, Google: Google, getSet: getSet, setSet: setSet, rowsOf: rowsOf };
 })(self);

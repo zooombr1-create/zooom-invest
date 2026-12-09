@@ -65,34 +65,49 @@
     var st = S.sync || (G.isConnected() ? 'Google conectado' : 'Salvo neste aparelho');
     return (base ? base + ' · ' : '') + st;
   }
+  function agora() { return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+  function pushDirty() {
+    var tabs = St.Dirty.get();
+    if (!tabs.length || !G.isConnected()) return Promise.resolve();
+    setSync('Sincronizando…');
+    return tabs.reduce(function (p, t) { return p.then(function () { return G.saveTab(t, DB).then(function () { St.Dirty.clear([t]); }); }); }, Promise.resolve())
+      .then(function () { setSync('Sincronizado às ' + agora()); })
+      .catch(function (e) { setSync('Erro ao sincronizar'); toast('Planilha: ' + e.message + ' Suas alterações continuam salvas neste aparelho.'); });
+  }
   function persist() {
     var tabs = Array.prototype.slice.call(arguments);
+    St.Dirty.add(tabs);
     var ok = St.Local.save(DB);
     if (!ok) toast('Não foi possível salvar neste aparelho (armazenamento cheio ou bloqueado).');
-    if (G.isConnected()) {
-      setSync('Sincronizando…');
-      return tabs.reduce(function (p, t) { return p.then(function () { return G.saveTab(t, DB); }); }, Promise.resolve())
-        .then(function () { setSync('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })); })
-        .catch(function (e) { setSync('Erro ao sincronizar'); toast('Planilha: ' + e.message); });
-    }
-    return Promise.resolve();
+    return pushDirty();
   }
-  G.onAuthLost = function () { setSync('Reconecte ao Google em Ajustes'); };
+  G.onAuthLost = function () { setSync('Reconecte ao Google'); render(); };
+
+  /* Traz a planilha sem perder o que foi alterado aqui e ainda não foi enviado */
+  function pullMerge() {
+    return G.loadAll().then(function (remote) {
+      var local = DB, dirty = St.Dirty.get();
+      var remoteVazio = !remote.ops.length && !remote.provs.length && !Object.keys(remote.ativos).length;
+      var localTem = local.ops.length || local.provs.length || Object.keys(local.ativos).length;
+      var merged;
+      if (remoteVazio && localTem) { merged = local; dirty = Object.keys(St.TABS); toast('Dados deste aparelho enviados para a planilha.'); }
+      else if (!St.getSet('inv.migr2', false) && localTem) {
+        merged = St.unionMerge(local, remote); dirty = Object.keys(St.TABS);
+        St.setSet('inv.db.backup', local); toast('Dados deste aparelho e da planilha foram combinados.');
+      } else {
+        merged = St.mergeDirty(local, remote, dirty);
+        if (dirty.length) toast('Suas alterações pendentes foram enviadas para a planilha.');
+      }
+      St.setSet('inv.migr2', true);
+      DB = merged; St.Local.save(DB); St.Dirty.add(dirty);
+      return pushDirty();
+    });
+  }
 
   function connectGoogle() {
     if (!SET.clientId) { toast('Informe o Client ID do Google primeiro.'); return; }
     S.busy = true; render();
-    var local = DB;
-    G.connect(SET.clientId.trim()).then(function () { return G.loadAll(); }).then(function (remote) {
-      var remoteVazio = !remote.ops.length && !remote.provs.length && !Object.keys(remote.ativos).length;
-      var localTem = local.ops.length || local.provs.length || Object.keys(local.ativos).length;
-      if (remoteVazio && localTem) {
-        DB = local;
-        return Promise.all(Object.keys(St.TABS).map(function (t) { return G.saveTab(t, DB); })).then(function () { toast('Dados deste aparelho enviados para a planilha.'); });
-      }
-      if (localTem && !remoteVazio) { St.setSet('inv.db.backup', local); toast('Usando os dados da planilha. A cópia deste aparelho foi guardada como backup.'); }
-      DB = remote; St.Local.save(DB);
-    }).then(function () { setSync('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })); })
+    G.connect(SET.clientId.trim()).then(pullMerge)
       .catch(function (e) { toast(e.message); setSync('Falha ao conectar'); })
       .then(function () { S.busy = false; render(); });
   }
@@ -113,7 +128,11 @@
         h.preco = pr || p.pm; h.sem = !pr; h.valor = p.qtd * h.preco;
       }
       h.ganho = h.valor - h.custo; h.gp = h.custo > 0 ? h.ganho / h.custo * 100 : 0;
-      h.gr = (p.classe === 'Ações' || p.classe === 'FIIs') && !h.sem ? E.grahamStatus(h.preco, a.lpa, a.vpa) : null;
+      h.gr = null;
+      if (p.classe === 'Ações' || p.classe === 'FIIs') {
+        var gj = E.graham(+a.lpa, +a.vpa);
+        if (gj != null) h.gr = h.sem ? { justo: gj, margem: null, status: 'Sem cotação', cor: '' } : E.grahamStatus(h.preco, +a.lpa, +a.vpa);
+      }
       hs.push(h);
     });
     hs.sort(function (a, b) { return b.valor - a.valor; });
@@ -174,7 +193,8 @@
   }
   function connBanner() {
     if (SET.clientId && !G.isConnected() && St.getSet('inv.connected', false)) {
-      return '<div class="banner"><span>Sessão do Google encerrada. Reconecte para sincronizar com a planilha.</span><button class="btn sm" data-a="connect">Reconectar</button></div>';
+      var pend = St.Dirty.get().length;
+      return '<div class="banner"><span>Sessão do Google encerrada. ' + (pend ? 'Suas alterações estão salvas neste aparelho e vão para a planilha quando você reconectar.' : 'Reconecte para sincronizar com a planilha.') + '</span><button class="btn sm" data-a="connect">Reconectar</button></div>';
     }
     return '';
   }
@@ -182,7 +202,7 @@
   function vDash() {
     var M = model(), withC = S.mode === 'all';
     var hs = M.hs.filter(function (h) { return withC || h.classe !== 'Cripto'; });
-    var h = connBanner();
+    var h = '';
     h += '<div><div class="seg"><button data-a="mode" data-v="main" class="' + (withC ? '' : 'on') + '">Carteira principal</button><button data-a="mode" data-v="all" class="' + (withC ? 'on' : '') + '">Com cripto</button></div></div>';
     if (!hs.length) return h + emptyCard('Cadastre suas compras e o app calcula preço médio, ganho, proventos e imposto.');
     var tot = sum(hs, function (x) { return x.valor; }), cst = sum(hs, function (x) { return x.custo; }), gain = tot - cst;
@@ -192,7 +212,7 @@
       return Object.keys(pos).reduce(function (s, k) { return s + ((withC || pos[k].classe !== 'Cripto') ? pos[k].custo : 0); }, 0);
     });
     var ptot = sum(DB.provs.filter(function (p) { return p.data.slice(0, 7) === mesAtual(); }), function (p) { return p.bruto - p.retido; });
-    var nDesc = hs.filter(function (x) { return x.gr && x.gr.cor === 'good'; }).length, nAll = hs.filter(function (x) { return x.gr; }).length;
+    var nDesc = hs.filter(function (x) { return x.gr && x.gr.cor === 'good'; }).length, nAll = hs.filter(function (x) { return x.gr && x.gr.margem != null; }).length;
     var ap = E.apuracao(M.res.realized, rules()), anoN = String(new Date().getFullYear());
     var impAno = sum(ap.darfs.filter(function (d) { return d.mes.slice(0, 4) === anoN; }), function (d) { return d.valor; });
     var semCot = hs.filter(function (x) { return x.sem; }).length;
@@ -243,25 +263,32 @@
     return 'Cotações de ' + new Date(Math.max.apply(null, ts)).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' (podem ter atraso).';
   }
 
+  function grahamCells(st, gi) {
+    return {
+      j: st ? bp(st.justo) : '<span class="lbl">' + (gi ? 'informe LPA e VPA' : 'n/d') + '</span>',
+      m: st && st.margem != null ? '<span class="' + (st.margem >= 0 ? 'pos' : 'neg') + '">' + pc(st.margem) + '</span>' : '<span class="lbl">—</span>',
+      p: st ? '<span class="pill ' + st.cor + '">' + st.status + '</span>' : '<span class="lbl">—</span>'
+    };
+  }
   function vCart() {
     var M = model(), hs = M.hs.filter(function (h) { return h.classe !== 'Cripto'; });
-    if (!hs.length) return connBanner() + emptyCard('Sua carteira aparece aqui depois do primeiro lançamento.');
+    if (!hs.length) return emptyCard('Sua carteira aparece aqui depois do primeiro lançamento.');
     var list = hs.filter(function (a) { return S.filter === 'Todos' || a.classe === S.filter; });
     var chips = ['Todos', 'Ações', 'FIIs', 'ETFs', 'Renda fixa'].map(function (c) { return '<button class="chip ' + (S.filter === c ? 'on' : '') + '" data-a="filter" data-v="' + c + '">' + c + '</button>'; }).join('');
     var tv = sum(list, function (x) { return x.valor; }), tc = sum(list, function (x) { return x.custo; });
     var rows = list.map(function (a) {
-      var fx = a.classe === 'Renda fixa', st = a.gr;
+      var fx = a.classe === 'Renda fixa', st = a.gr, gi = a.classe === 'Ações' || a.classe === 'FIIs', gc = grahamCells(st, gi);
       return '<tr><td><button class="lnk" style="color:var(--text);text-align:left;padding:0" data-a="aedit" data-v="' + esc(a.ticker) + '"><div class="t" style="font-weight:600">' + esc(a.ticker) + '</div><div class="n">' + esc(a.nome === a.ticker ? a.classe : a.nome) + '</div></button></td>' +
         '<td>' + (fx ? '—' : num(a.qtd, a.qtd % 1 ? 4 : 0)) + '</td><td>' + (fx ? '—' : bp(a.pm)) + '</td><td>' + (fx ? '—' : bp(a.preco) + (a.sem ? '<div class="n">sem cotação</div>' : '')) + '</td><td>' + brl(a.valor) + (fx && a.sem ? '<div class="n">a custo</div>' : '') + '</td>' +
         '<td class="' + sg(a.ganho) + '">' + sbrl(a.ganho) + '<div class="n">' + pc(a.gp) + '</div></td>' +
-        '<td>' + (st ? bp(st.justo) : '<span class="lbl">n/d</span>') + '</td><td>' + (st ? '<span class="' + (st.margem >= 0 ? 'pos' : 'neg') + '">' + pc(st.margem) + '</span>' : '<span class="lbl">—</span>') + '</td>' +
-        '<td>' + (st ? '<span class="pill ' + st.cor + '">' + st.status + '</span>' : '<span class="lbl">—</span>') + '</td></tr>';
+        (gi ? '<td><input class="inl-s" data-f="lpa" data-t="' + esc(a.ticker) + '" type="number" step="any" inputmode="decimal" aria-label="LPA de ' + esc(a.ticker) + '" value="' + (a.ativo.lpa || '') + '"></td><td><input class="inl-s" data-f="vpa" data-t="' + esc(a.ticker) + '" type="number" step="any" inputmode="decimal" aria-label="VPA de ' + esc(a.ticker) + '" value="' + (a.ativo.vpa || '') + '"></td>' : '<td><span class="lbl">—</span></td><td><span class="lbl">—</span></td>') +
+        '<td>' + gc.j + '</td><td>' + gc.m + '</td><td>' + gc.p + '</td></tr>';
     }).join('');
     var gr = S.gr, gs = E.grahamStatus(gr.p, gr.lpa, gr.vpa);
-    return connBanner() + '<div class="chips">' + chips + '</div>' +
+    return '<div class="chips">' + chips + '</div>' +
       '<div class="card"><div class="head"><h2 style="margin:0">' + (S.filter === 'Todos' ? 'Todos os ativos' : S.filter) + '</h2><span class="num"><b>' + brl(tv) + '</b> <span class="' + sg(tv - tc) + '">' + pc(tc > 0 ? (tv - tc) / tc * 100 : 0) + '</span></span></div>' +
-      '<div class="tw" style="margin-top:8px"><table><thead><tr><th>Ativo</th><th>Qtd</th><th>Preço médio</th><th>Cotação</th><th>Valor</th><th>Ganho</th><th>Preço justo</th><th>Margem</th><th>Graham</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<div class="head" style="margin-top:14px"><span class="note">' + cotStatus() + ' Toque no ativo para editar LPA, VPA e preço manual.</span><button class="btn sm sec" data-a="quotes"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Buscando…' : 'Atualizar cotações') + '</button></div>' +
+      '<div class="tw" style="margin-top:8px"><table><thead><tr><th>Ativo</th><th>Qtd</th><th>Preço médio</th><th>Cotação</th><th>Valor</th><th>Ganho</th><th>LPA</th><th>VPA</th><th>Preço justo</th><th>Margem</th><th>Graham</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="head" style="margin-top:14px"><span class="note">' + cotStatus() + ' Preencha LPA e VPA na própria linha (ações e FIIs). Toque no nome do ativo para editar o preço manual e o CNPJ.</span><button class="btn sm sec" data-a="quotes"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Buscando…' : 'Atualizar cotações') + '</button></div>' +
       (S.msg ? '<p class="note" style="margin:8px 0 0;color:var(--warn)">' + esc(S.msg) + '</p>' : '') + '</div>' +
       '<div class="card"><h2>Calculadora de Graham</h2><div class="formula">Preço justo = √(22,5 × LPA × VPA)</div><div class="form" style="margin-top:14px;grid-template-columns:repeat(3,1fr)">' +
       '<div class="field"><label for="g_lpa">LPA (R$)</label><input id="g_lpa" type="number" step="0.01" inputmode="decimal" value="' + gr.lpa + '"></div>' +
@@ -513,6 +540,7 @@
       '<div class="card"><h2>Cotações</h2><div class="field"><label for="c_br">Chave da brapi (opcional)</label><input id="c_br" type="password" autocomplete="off" placeholder="Cole aqui o token" value="' + esc(SET.brapi) + '"></div><p class="note" style="margin:10px 0 0">PETR4, VALE3, ITUB4 e MGLU3 funcionam sem chave. Para os demais, crie uma conta gratuita em brapi.dev. A chave fica só neste aparelho, nunca na planilha. Cripto usa a CoinGecko, sem chave.</p></div>' +
       '<div class="card"><h2>Regras de imposto</h2><div class="field" style="max-width:260px"><label for="c_etf">Alíquota de ETFs de renda variável</label><select id="c_etf"><option value="0.15"' + (SET.etfAliq === 0.15 ? ' selected' : '') + '>15%</option><option value="0.175"' + (SET.etfAliq === 0.175 ? ' selected' : '') + '>17,5%</option></select></div><p class="note" style="margin:10px 0 0">As fontes divergem sobre a alíquota de ETFs. Confirme com seu contador e ajuste aqui.</p></div>' +
       '<div class="card"><h2>Backup</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm sec" data-a="export">Exportar backup (JSON)</button><label class="btn sm sec" for="c_imp" style="cursor:pointer">Importar backup</label><input id="c_imp" type="file" accept="application/json"></div><p class="note" style="margin:10px 0 0">O backup tem todos os seus lançamentos, proventos, ativos e metas.</p></div>' +
+      (St.getSet('inv.db.backup', null) ? '<div class="card"><h2>Cópia anterior</h2><p class="note" style="margin:0 0 12px">O app guarda uma cópia dos dados deste aparelho de antes da última combinação com a planilha. Restaurar traz esses dados de volta e envia para a planilha.</p><button class="btn sm sec" data-a="restore">Restaurar cópia anterior</button></div>' : '') +
       '<div class="card"><h2>Dados deste aparelho</h2><p class="note" style="margin:0 0 12px">Apaga a cópia local. Se estiver conectado, a planilha do Google não é alterada.</p><button class="btn sm sec" data-a="wipe">Apagar dados locais</button></div>';
   }
 
@@ -555,7 +583,7 @@
     document.getElementById('ttl').textContent = TITLES[S.tab];
     document.getElementById('crumb').textContent = crumbText();
     var v = { dash: vDash, cart: vCart, prov: vProv, cripto: vCripto, add: vAdd, goals: vGoals, ir: vIR, cfg: vCfg }[S.tab]();
-    document.getElementById('view').innerHTML = v;
+    document.getElementById('view').innerHTML = (S.tab === 'cfg' ? '' : connBanner()) + v;
     if (S.tab === 'add') document.getElementById('fsum').innerHTML = fSum();
     renderModal();
   }
@@ -699,6 +727,10 @@
       var blob = new Blob([JSON.stringify(DB, null, 2)], { type: 'application/json' }), u = URL.createObjectURL(blob), lk = document.createElement('a');
       lk.href = u; lk.download = 'investimentos-backup-' + hoje() + '.json'; document.body.appendChild(lk); lk.click(); lk.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 2000);
     }
+    else if (a === 'restore') ask('Restaurar cópia anterior', 'Os dados atuais serão trocados pela cópia anterior. Quer continuar?', function () {
+      var bk = St.getSet('inv.db.backup', null); if (!bk) return;
+      DB = Object.assign(St.emptyDB(), bk); persist.apply(null, Object.keys(St.TABS)); toast('Cópia anterior restaurada.');
+    }, 'Restaurar');
     else if (a === 'wipe') ask('Apagar dados locais', 'A cópia deste aparelho será apagada. Faça um backup antes se não tiver os dados na planilha.', function () { DB = St.emptyDB(); St.Local.save(DB); Q = {}; St.setSet('inv.quotes', Q); toast('Dados locais apagados.'); }, 'Apagar');
   });
 
@@ -715,7 +747,16 @@
     else if (id === 'gr') { DB.metas.rent = (+e.target.value || 0) / 100; }
   });
   document.addEventListener('change', function (e) {
-    var id = e.target.id;
+    var id = e.target.id, ds = e.target.dataset || {};
+    if (ds.f === 'lpa' || ds.f === 'vpa') {
+      var h1 = model().hs.filter(function (x) { return x.ticker === ds.t; })[0];
+      if (!DB.ativos[ds.t]) ensureAtivo(ds.t, h1 ? h1.classe : 'Ações');
+      var at0 = DB.ativos[ds.t];
+      at0[ds.f] = +e.target.value || 0; persist('Ativos');
+      var tr = e.target.closest('tr'), h0 = model().hs.filter(function (x) { return x.ticker === ds.t; })[0];
+      if (tr && h0) { var gc0 = grahamCells(h0.gr, true); tr.children[8].innerHTML = gc0.j; tr.children[9].innerHTML = gc0.m; tr.children[10].innerHTML = gc0.p; }
+      return;
+    }
     if (id === 'f_cl' || id === 'f_c') { draft()[id === 'f_cl' ? 'cl' : 'c'] = e.target.value; render(); }
     else if (id === 'gm' || id === 'gr') persist('Metas');
     else if (id === 'ir_ano') { S.ano = +e.target.value; render(); }
@@ -741,5 +782,6 @@
   /* ===== início ===== */
   document.documentElement.setAttribute('data-theme', SET.theme || 'dark');
   render();
+  if (G.isConnected()) { setSync('Sincronizando…'); pullMerge().catch(function (e) { setSync('Falha ao sincronizar'); toast('Planilha: ' + e.message); }).then(render); }
   if (window.matchMedia && !SET.theme) setTheme('dark');
 })();

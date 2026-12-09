@@ -54,6 +54,8 @@ Observações:
 - Como o app fica em modo de teste, o Google mostra o aviso "app não verificado". É esperado em uso pessoal: Avançado > Continuar.
 - O acesso dura cerca de 1 hora. Quando expirar, o app mostra "Reconectar".
 - Você pode editar a planilha à mão. O app relê tudo ao conectar.
+- **Nada se perde ao reconectar**: tudo o que você lança é salvo no aparelho na hora. Se a sessão do Google tiver expirado, o app guarda as alterações como pendentes e envia para a planilha quando você reconectar. Ao reabrir ou recarregar a página dentro de 1 hora, ele continua conectado sozinho.
+- Em **Ajustes > Cópia anterior** fica uma cópia dos dados do aparelho de antes da última combinação com a planilha, caso precise voltar atrás.
 
 ## 4. Cotações
 
@@ -61,6 +63,7 @@ Observações:
 - **Cripto**: CoinGecko, sem chave. O id da moeda (ex.: `bitcoin`) fica no cadastro do ativo.
 - **Renda fixa**: você informa o valor atual do título.
 - Se a busca falhar, o app usa o **preço manual** do ativo e, na falta dele, o preço médio (e avisa na tela).
+- **LPA e VPA**: preencha direto nas colunas da Carteira (ações e FIIs). O preço justo aparece assim que os dois estiverem preenchidos; a margem de segurança aparece quando houver cotação.
 - Dividendos e fundamentos (LPA/VPA) automáticos na brapi dependem de plano pago. Sem eles, você informa o provento previsto e o LPA/VPA manualmente. Com um plano que libere, o botão "Buscar na brapi" preenche os proventos previstos.
 
 ## 5. Como lançar
@@ -95,7 +98,6 @@ Simplificações e pontos a validar com um contador:
 ## 8. Testes do motor de cálculo
 
     node tests/engine.test.js
-    node tests/storage.test.js
 
 ## Arquivos
 
